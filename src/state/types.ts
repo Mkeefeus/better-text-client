@@ -90,6 +90,7 @@ export interface HistoryRow {
 export interface HintRow {
   /** `${finderSlot}-${locationId}`, unique per hint. */
   id: string;
+  locationId: number;
   itemName: string;
   itemFlags: number;
   locationName: string;

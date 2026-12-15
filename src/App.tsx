@@ -1,4 +1,6 @@
-import { createSignal, Match, Switch } from 'solid-js';
+import { createSignal, Match, onMount, Switch } from 'solid-js';
+import { initLogic } from './adapter/logic';
+import ChecksView from './ui/ChecksView';
 import ConnectBar from './ui/ConnectBar';
 import CommandInput from './ui/CommandInput';
 import HintsView from './ui/HintsView';
@@ -9,10 +11,11 @@ import StatsView from './ui/StatsView';
 import { clearMessages, messages } from './state/messages';
 import './App.css';
 
-type Tab = 'log' | 'hints' | 'history' | 'stats';
+type Tab = 'log' | 'hints' | 'history' | 'checks' | 'stats';
 
 function App() {
   const [tab, setTab] = createSignal<Tab>('log');
+  onMount(initLogic);
 
   return (
     <div class="app">
@@ -52,6 +55,15 @@ function App() {
         <button
           type="button"
           role="tab"
+          aria-selected={tab() === 'checks'}
+          classList={{ active: tab() === 'checks' }}
+          onClick={() => setTab('checks')}
+        >
+          Checks
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab() === 'stats'}
           classList={{ active: tab() === 'stats' }}
           onClick={() => setTab('stats')}
@@ -83,6 +95,9 @@ function App() {
           </Match>
           <Match when={tab() === 'history'}>
             <HistoryView />
+          </Match>
+          <Match when={tab() === 'checks'}>
+            <ChecksView />
           </Match>
           <Match when={tab() === 'stats'}>
             <StatsView />

@@ -18,6 +18,15 @@ import {
 } from '../state/historyStore';
 import { estimateTimes } from '../state/historyTimes';
 import type { ChainItem, Coverage, KnownTime } from '../state/historyTimes';
+import {
+  beginLogicSlot,
+  clearLogicSlot,
+  logicDetails,
+  markLogicChecked,
+  onEntranceKeys,
+  setLogicItems,
+  setLogicStorage,
+} from '../state/logic';
 import { pushClientMessage, pushMessage } from '../state/messages';
 import {
   countFind,
@@ -64,6 +73,7 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
   teardown();
   clearHints();
   resetStats();
+  clearLogicSlot();
   setRoster([]);
   setIdentity(undefined);
   setHintPoints(undefined);
@@ -148,6 +158,33 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
       totalLocations = packet.checked_locations.length + packet.missing_locations.length;
       sessionChecks = 0;
       publishChecks();
+    }),
+  );
+
+  // --- The Checks tab, and what in-logic tracking needs (state/logic.ts) ---
+  // Set here, not after login() resolves: the full ReceivedItems sync comes right after Connected,
+  // in the same message. The slot's name and game come from slot_info (the server's own spelling;
+  // Universal Tracker finds a slot's YAML by it).
+  let checksums: Record<string, string> = {};
+  c.socket.on(
+    'connected',
+    safe((packet) => {
+      if (!isCurrent()) return;
+      const info = packet.slot_info[packet.slot];
+      const game = info?.game ?? '';
+      beginLogicSlot(
+        {
+          game,
+          slot: packet.slot,
+          team: packet.team,
+          slotName: info?.name ?? slot,
+          slotData: packet.slot_data,
+          checksum: checksums[game],
+        },
+        packet.checked_locations,
+        packet.missing_locations,
+        (id) => c.package.lookupLocationName(game, id, true),
+      );
     }),
   );
 
@@ -252,6 +289,7 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
           }
         }
         publishChecks();
+        if (isCurrent()) markLogicChecked(packet.checked_locations);
       }
 
       if (packet.permissions) {
@@ -270,6 +308,7 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
     safe((packet) => {
       if (!isCurrent()) return;
       seedName = packet.seed_name;
+      checksums = { ...packet.datapackage_checksums };
 
       const version = (v: { major: number; minor: number; build: number }) => `${v.major}.${v.minor}.${v.build}`;
       setRoom({
@@ -352,6 +391,11 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
         receivedFlags[packet.index + offset] = item.flags;
         receivedFrom[packet.index + offset] = item.player;
       });
+      // The logic needs every item, starting items included, by position like the counts here.
+      setLogicItems(
+        packet.index,
+        packet.items.map((item) => [item.item, item.location, item.player, item.flags] as const),
+      );
 
       const counts = { progression: 0, useful: 0, trap: 0, filler: 0 };
       const bySender: Record<number, number> = {};
@@ -503,6 +547,10 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
       }),
     );
     backfillSent();
+    // Worlds with deferred entrances read the entrances found so far from data storage.
+    onEntranceKeys((keys) => void watchStorage(c, keys, isCurrent));
+    const entranceKeys = logicDetails()?.entranceKeys ?? [];
+    if (entranceKeys.length > 0) void watchStorage(c, entranceKeys, isCurrent);
     trackerImportReady = true;
     setTrackerFindsListener(importTrackerFinds);
     importTrackerFinds(getTrackerFinds());
@@ -573,6 +621,7 @@ function teardown() {
   const old = client;
   client = undefined;
   setTrackerFindsListener(undefined);
+  onEntranceKeys(undefined);
   endHistorySession(clock.now());
   old?.socket.disconnect();
 }
@@ -705,6 +754,19 @@ async function loadClientStatuses(c: Client, team: number, slots: number[], isCu
   }
 }
 
+/** Watch data storage keys the logic asked for, and pass their values (now and on every change) on. */
+async function watchStorage(c: Client, keys: readonly string[], isCurrent: () => boolean) {
+  try {
+    const data = (await c.storage.notify([...keys], (key, value) => {
+      if (isCurrent()) setLogicStorage(key, value);
+    })) as Record<string, unknown>;
+    if (!isCurrent()) return;
+    for (const key of keys) if (data[key] !== undefined && data[key] !== null) setLogicStorage(key, data[key]);
+  } catch (error) {
+    if (isCurrent()) pushClientMessage('error', `Could not load the entrances found so far: ${describeError(error)}`);
+  }
+}
+
 /** A location belongs to exactly one slot, so (finder, location) identifies a hint. */
 function hintId(hint: API.NetworkHint): string {
   return `${hint.finding_player}-${hint.location}`;
@@ -812,6 +874,7 @@ function toHintRow(
 
   return {
     ...base,
+    locationId: hint.location,
     entrance,
     found: hint.found,
     status: Number(hint.status ?? 0),

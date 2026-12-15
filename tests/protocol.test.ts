@@ -27,6 +27,7 @@ import { history } from '../src/state/history';
 import { messages } from '../src/state/messages';
 import { checks, clientStatuses, findsSeen, received, room, sent } from '../src/state/stats';
 import { TRACKER_LAG_MS } from '../src/state/historyStore';
+import { logicItems, logicMissing, logicSlot, slotChecks } from '../src/state/logic';
 import { clock } from '../src/state/timing';
 import { publishTrackerFinds } from '../src/state/tracker';
 import { until, wait } from './helpers';
@@ -134,7 +135,8 @@ const server = Bun.serve({
                 { team: 0, slot: 2, alias: 'Bob', name: 'Bob' },
                 { team: 0, slot: 3, alias: 'Carol', name: 'Carol' },
               ],
-              missing_locations: connectedMissing, checked_locations: connectedChecked, slot_data: {},
+              missing_locations: connectedMissing, checked_locations: connectedChecked,
+              slot_data: { goal: 'treasure', count: 3 },
               slot_info: {
                 1: { name: 'Alice', game: 'Test Game', type: 1, group_members: [] },
                 2: { name: 'Bob', game: 'Test Game', type: 1, group_members: [] },
@@ -248,7 +250,7 @@ describe('hints for the whole room', () => {
 
   test('resolves names for a hint that involves me', () => {
     expect(hints().find((r) => r.locationName === 'Chest B')).toMatchObject({
-      itemName: 'Key', finderName: 'Bob', receiverName: 'Alice', forMe: true, status: 30,
+      itemName: 'Key', finderName: 'Bob', receiverName: 'Alice', forMe: true, status: 30, locationId: 11,
     });
   });
 
@@ -286,6 +288,27 @@ describe('stats from login', () => {
 
   test('finds seen are counted', () => {
     expect(findsSeen()).toBe(1);
+  });
+});
+
+describe('the Checks tab and what in-logic tracking needs', () => {
+  test('the slot as the server names it, its slot data and the game’s data package checksum', () => {
+    expect(logicSlot()).toMatchObject({
+      game: 'Test Game', slot: 1, team: 0, slotName: 'Alice', slotData: { goal: 'treasure', count: 3 }, checksum: 'abc',
+    });
+  });
+
+  test('every location of the slot, named, checked or not', () => {
+    expect(slotChecks().map((r) => [r.id, r.name, r.checked])).toEqual([
+      [10, 'Chest A', true],
+      [11, 'Chest B', false],
+      [12, 'Chest C', false],
+    ]);
+    expect(logicMissing()).toEqual([11, 12]);
+  });
+
+  test('every item received, in order, starting items included', () => {
+    expect(logicItems()).toEqual([[2, 11, 2, 2], [1, -2, 0, 0]]);
   });
 });
 
@@ -360,6 +383,11 @@ describe('stats: live updates', () => {
     expect(checks()).toEqual({ checked: 3, total: 3, sessionChecks: 2 });
   });
 
+  test('new checks leave the missing list and are marked on the Checks tab', () => {
+    expect(logicMissing()).toEqual([]);
+    expect(slotChecks().every((r) => r.checked)).toBe(true);
+  });
+
   test('later ReceivedItems packets add by position', async () => {
     // Position 2 already holds an item (an earlier test sent one), so this rewrites it as a trap.
     broadcast({ cmd: 'ReceivedItems', index: 2, items: [{ item: 1, location: 13, player: 3, flags: 4 }] });
@@ -379,6 +407,7 @@ describe('stats: live updates', () => {
     broadcast({ cmd: 'ReceivedItems', index: 0, items: [{ item: 2, location: 11, player: 2, flags: 2 }, { item: 1, location: -2, player: 0, flags: 0 }] });
     expect(await until(() => received()?.total === 2)).toBe(true);
     expect(received()).toMatchObject({ total: 2, trap: 0 });
+    expect(logicItems()).toEqual([[2, 11, 2, 2], [1, -2, 0, 0]]); // the logic's copy starts over too
   });
 
   test('a player status change arrives live', async () => {
