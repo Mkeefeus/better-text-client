@@ -244,12 +244,14 @@ export function setArchipelagoPath(path: string | null) {
 export type CheckState = 'in-logic' | 'glitched' | 'out-of-logic' | 'unknown' | 'checked';
 /** Which rows to show: `open` is every location not yet checked. */
 export type ChecksShow = 'open' | 'in-logic' | 'out-of-logic' | 'checked' | 'all';
-export type ChecksSortKey = 'status' | 'location' | 'region';
+export type ChecksSortKey = 'status' | 'location' | 'region' | 'item' | 'hint';
 
 export const [checksSearch, setChecksSearch] = createSignal('');
 export const [checksShow, setChecksShow] = createSignal<ChecksShow>('open');
 export const [checksSortKey, setChecksSortKey] = createSignal<ChecksSortKey>('status');
 export const [checksSortDir, setChecksSortDir] = createSignal<SortDir>('asc');
+/** Hide what hints say about our locations (the Item and Status columns show "—" for every row). */
+export const [checksHideHints, setChecksHideHints] = createSignal(false);
 
 /** A location's state, given the logic's latest answer (or none). */
 export function checkState(row: CheckRow, result: LogicResult | undefined): CheckState {

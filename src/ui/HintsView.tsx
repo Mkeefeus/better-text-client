@@ -1,4 +1,4 @@
-import { createMemo, For, onMount, Show } from 'solid-js';
+import { createMemo, onMount } from 'solid-js';
 import { status } from '../state/connection';
 import { compareText, matchesClass, searchTerms } from '../state/filtering';
 import {
@@ -27,7 +27,9 @@ import {
 import type { FoundFilter, SortKey, StatusFilter } from '../state/hints';
 import { itemClass, statusClass, statusLabel, statusRank } from '../state/style';
 import type { HintRow } from '../state/types';
-import { ItemTypeSelect, PlayerSelect, SortButton } from './FilterControls';
+import DataTable from './DataTable';
+import type { Column } from './DataTable';
+import { ItemTypeSelect, PlayerSelect } from './FilterControls';
 
 // --- Filtering and sorting (pure functions) ------------------------------------
 
@@ -75,6 +77,60 @@ function compareBy(key: SortKey): (a: HintRow, b: HintRow) => number {
   }
 }
 
+const COLUMNS: readonly Column<HintRow, SortKey>[] = [
+  {
+    header: 'Item',
+    sortKey: 'item',
+    width: { min: 9, max: 26, text: (r) => r.itemName },
+    cell: (r) => <span class={itemClass(r.itemFlags)}>{r.itemName}</span>,
+    cellTitle: (r) => `${r.itemName} (${r.receiverGame})`,
+  },
+  {
+    header: 'Location',
+    sortKey: 'location',
+    width: { min: 9, max: 32, text: (r) => r.locationName },
+    cell: (r) => <span class="loc">{r.locationName}</span>,
+    cellTitle: (r) => `${r.locationName} (${r.finderGame})`,
+  },
+  {
+    header: 'Found in',
+    sortKey: 'finder',
+    width: { min: 6, max: 14, text: (r) => r.finderName },
+    cell: (r) => r.finderName,
+    cellClass: (r) => (r.fromMe ? 'p-self' : 'p-other'),
+    cellTitle: (r) => r.finderName,
+  },
+  {
+    header: 'For',
+    sortKey: 'receiver',
+    width: { min: 6, max: 14, text: (r) => r.receiverName },
+    cell: (r) => r.receiverName,
+    cellClass: (r) => (r.forMe ? 'p-self' : 'p-other'),
+    cellTitle: (r) => r.receiverName,
+  },
+  {
+    header: 'Entrance',
+    sortKey: 'entrance',
+    width: { min: 6, max: 20, text: (r) => r.entrance || '—' },
+    cell: (r) => r.entrance || '—',
+    cellClass: () => 'entrance',
+    cellTitle: (r) => r.entrance,
+  },
+  {
+    header: 'Status',
+    sortKey: 'status',
+    width: { fixed: 7 },
+    cell: (r) => <span class={`status-tag ${statusClass(r.status)}`}>{statusLabel(r.status)}</span>,
+  },
+  {
+    header: 'Found',
+    sortKey: 'found',
+    width: { fixed: 6 },
+    cell: (r) => (r.found ? '✓' : ''),
+    cellClass: () => 'found-cell',
+  },
+];
+
 // --- Component -----------------------------------------------------------------
 
 export default function HintsView() {
@@ -118,16 +174,6 @@ export default function HintsView() {
       setSortKey('default');
       setSortDir('asc');
     }
-  }
-
-  function SortHeader(props: { key: SortKey; children: string }) {
-    return (
-      <th>
-        <SortButton active={sortKey() === props.key} dir={sortDir()} onClick={() => toggleSort(props.key)}>
-          {props.children}
-        </SortButton>
-      </th>
-    );
   }
 
   return (
@@ -204,57 +250,22 @@ export default function HintsView() {
         </div>
       </div>
 
-      <div class="hints-scroll">
-        <Show
-          when={visible().length > 0}
-          fallback={
-            <p class="empty">
-              {status() !== 'connected'
-                ? 'Connect to a room to see your hints.'
-                : hints().length === 0
-                  ? 'No hints in this room yet. Ask for one with  !hint Item Name  in the box below.'
-                  : 'No hints match these filters.'}
-            </p>
-          }
-        >
-          <table class="hints-table">
-            <thead>
-              <tr>
-                <SortHeader key="item">Item</SortHeader>
-                <SortHeader key="location">Location</SortHeader>
-                <SortHeader key="finder">Found in</SortHeader>
-                <SortHeader key="receiver">For</SortHeader>
-                <SortHeader key="entrance">Entrance</SortHeader>
-                <SortHeader key="status">Status</SortHeader>
-                <SortHeader key="found">Found</SortHeader>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={visible()}>
-                {(row) => (
-                  <tr classList={{ 'row-found': row.found }}>
-                    <td>
-                      <span class={itemClass(row.itemFlags)}>{row.itemName}</span>
-                      <span class="sub">{row.receiverGame}</span>
-                    </td>
-                    <td>
-                      <span class="loc">{row.locationName}</span>
-                      <span class="sub">{row.finderGame}</span>
-                    </td>
-                    <td class={`player ${row.fromMe ? 'p-self' : 'p-other'}`}>{row.finderName}</td>
-                    <td class={`player ${row.forMe ? 'p-self' : 'p-other'}`}>{row.receiverName}</td>
-                    <td class="entrance">{row.entrance || '—'}</td>
-                    <td>
-                      <span class={`status-tag ${statusClass(row.status)}`}>{statusLabel(row.status)}</span>
-                    </td>
-                    <td class="found-cell">{row.found ? '✓' : ''}</td>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
-        </Show>
-      </div>
+      <DataTable
+        columns={COLUMNS}
+        rows={visible()}
+        measureRows={hints()}
+        sortKey={sortKey()}
+        sortDir={sortDir()}
+        onSort={toggleSort}
+        rowClass={(row) => (row.found ? 'row-found' : '')}
+        empty={
+          status() !== 'connected'
+            ? 'Connect to a room to see your hints.'
+            : hints().length === 0
+              ? 'No hints in this room yet. Ask for one with  !hint Item Name  in the box below.'
+              : 'No hints match these filters.'
+        }
+      />
     </div>
   );
 }

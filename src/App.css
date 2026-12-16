@@ -482,31 +482,31 @@ button.primary {
   color: var(--muted);
 }
 
-.hist-wrap {
+/* ---------- Shared table (ui/DataTable.tsx: Hints, History, Checks) ---------- */
+
+.dt-wrap {
   position: relative;
   flex: 1;
   min-height: 0;
 }
 
-.hist-scroll {
+.dt-scroll {
   height: 100%;
   overflow: auto;
 }
 
-/* Below this width the table scrolls sideways instead of squeezing the columns. */
-.hist-inner {
-  min-width: 46rem;
-}
-
-/* Header and rows share one grid so the columns line up. */
-.hist-head,
-.hist-row {
+/*
+ * DataTable sets --dt-columns (measured column widths) and a min-width (the sum of the column
+ * minimums), below which the table scrolls sideways instead of squeezing the columns.
+ */
+.dt-head,
+.dt-row {
   display: grid;
-  grid-template-columns: 9.5rem minmax(9rem, 1.5fr) minmax(9rem, 1.7fr) minmax(7rem, 0.9fr) minmax(7rem, 0.9fr);
+  grid-template-columns: var(--dt-columns);
   align-items: center;
 }
 
-.hist-head {
+.dt-head {
   position: sticky;
   top: 0;
   z-index: 2;
@@ -515,11 +515,11 @@ button.primary {
   border-bottom: 1px solid var(--border);
 }
 
-.hist-body {
+.dt-body {
   position: relative;
 }
 
-.hist-row {
+.dt-row {
   position: absolute;
   top: 0;
   left: 0;
@@ -528,25 +528,30 @@ button.primary {
   font-size: 0.9rem;
 }
 
-.hist-row:hover {
+.dt-row:hover {
   background-color: var(--surface-2);
 }
 
-.hist-row .cell {
+.dt-row .cell {
   padding: 0 0.75rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.hist-row .time {
+/* Found hints are dimmed. */
+.dt-row.row-found .cell {
+  opacity: 0.55;
+}
+
+.dt-row .time {
   font-size: 0.85em;
   font-variant-numeric: tabular-nums;
 }
 
 /* Estimates and unknown times read as less certain than times seen live. */
-.hist-row .time.estimated,
-.hist-row .time.unknown {
+.dt-row .time.estimated,
+.dt-row .time.unknown {
   color: var(--muted);
   font-style: italic;
 }
@@ -625,15 +630,6 @@ button.primary {
   flex-shrink: 0;
 }
 
-.checks-inner {
-  min-width: 34rem;
-}
-
-.hist-head.checks-grid,
-.hist-row.checks-grid {
-  grid-template-columns: 9.5rem minmax(12rem, 2fr) minmax(9rem, 1.2fr);
-}
-
 .ck-in-logic {
   color: var(--ok);
 }
@@ -646,11 +642,6 @@ button.primary {
 .ck-unknown,
 .ck-checked {
   color: var(--muted);
-}
-
-.ck-hinted {
-  color: var(--item-useful);
-  font-size: 0.85em;
 }
 
 /* ---------- Stats ---------- */
@@ -1046,32 +1037,10 @@ button.primary {
   white-space: nowrap;
 }
 
-.hints-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
 .empty {
   margin: 2rem 1rem;
   text-align: center;
   color: var(--muted);
-}
-
-.hints-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9rem;
-}
-
-.hints-table th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: 0;
-  text-align: left;
-  background-color: var(--surface-2);
-  border-bottom: 1px solid var(--border);
 }
 
 .th-button {
@@ -1085,35 +1054,7 @@ button.primary {
   white-space: nowrap;
 }
 
-.hints-table td {
-  padding: 0.3em 0.75rem;
-  border-bottom: 1px solid var(--border);
-  vertical-align: top;
-  overflow-wrap: anywhere;
-}
-
-/* Slot names are short (16 characters at most), so never break them mid-word. */
-.hints-table td.player {
-  white-space: nowrap;
-  overflow-wrap: normal;
-}
-
-.hints-table tbody tr:hover {
-  background-color: var(--surface-2);
-}
-
-.hints-table .sub {
-  display: block;
-  font-size: 0.75rem;
-  color: var(--muted);
-}
-
-.row-found td {
-  opacity: 0.55;
-}
-
 .found-cell {
-  text-align: center;
   color: var(--ok);
 }
 

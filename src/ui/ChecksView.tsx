@@ -1,11 +1,11 @@
-import { createMemo, For, onMount, Show } from 'solid-js';
-import { createVirtualizer } from '@tanstack/solid-virtual';
+import { createMemo, onMount, Show } from 'solid-js';
 import { chooseArchipelagoFolder, disableLogic, enableLogic, restartLogic } from '../adapter/logic';
 import { status } from '../state/connection';
 import { compareText, searchTerms } from '../state/filtering';
 import { hints } from '../state/hints';
 import {
   archipelagoPath,
+  checksHideHints,
   checksSearch,
   checksShow,
   checksSortDir,
@@ -15,6 +15,7 @@ import {
   logicEnabled,
   logicResult,
   logicStatus,
+  setChecksHideHints,
   setChecksSearch,
   setChecksShow,
   setChecksSortDir,
@@ -23,10 +24,10 @@ import {
   STATE_ORDER,
 } from '../state/logic';
 import type { CheckRow, CheckState, ChecksShow, ChecksSortKey } from '../state/logic';
-import { SortButton } from './FilterControls';
-
-/** Fixed row height, as on the History tab: single-line rows, so nothing is ever measured. */
-const ROW_HEIGHT = 28;
+import { itemClass, statusClass, statusLabel, statusRank } from '../state/style';
+import type { HintRow } from '../state/types';
+import DataTable from './DataTable';
+import type { Column } from './DataTable';
 
 const STATE_LABELS: Record<CheckState, string> = {
   'in-logic': 'In logic',
@@ -49,38 +50,95 @@ interface ShownRow {
   state: CheckState;
   name: string;
   region: string;
-  hinted: boolean;
+  /** The hint for the item at this location, if anyone has one. */
+  hint: HintRow | undefined;
 }
+
+function hintTitle(hint: HintRow): string {
+  return `${hint.receiverName}’s ${hint.itemName} (${hint.receiverGame})`;
+}
+
+function itemText(hint: HintRow): string {
+  return `${hint.receiverName}’s ${hint.itemName}`;
+}
+
+const COLUMNS: readonly Column<ShownRow, ChecksSortKey>[] = [
+  {
+    header: 'Logic',
+    title: 'In logic first, then glitched, then out of logic, then checked',
+    sortKey: 'status',
+    width: { fixed: 7 },
+    cell: (s) => STATE_LABELS[s.state],
+    cellClass: (s) => `ck-${s.state}`,
+    cellTitle: (s) => STATE_TITLES[s.state],
+  },
+  {
+    header: 'Location',
+    sortKey: 'location',
+    width: { min: 12, max: 32, text: (s) => s.name },
+    cell: (s) => <span class="loc">{s.name}</span>,
+    cellTitle: (s) => s.name,
+  },
+  {
+    header: 'Region',
+    title: 'The region the location is in, from the game’s logic',
+    sortKey: 'region',
+    width: { min: 8, max: 18, text: (s) => s.region || '—' },
+    cell: (s) => s.region || '—',
+    cellTitle: (s) => s.region,
+  },
+  {
+    header: 'Item',
+    title: 'The item at this location, if someone has a hint for it',
+    sortKey: 'item',
+    width: { min: 10, max: 26, text: (s) => (s.hint ? itemText(s.hint) : '—') },
+    cell: (s) => (s.hint ? <span class={itemClass(s.hint.itemFlags)}>{itemText(s.hint)}</span> : '—'),
+    cellTitle: (s) => (s.hint ? hintTitle(s.hint) : ''),
+  },
+  {
+    header: 'Status',
+    title: 'The hint’s status: priority first, then unspecified, no priority, avoid, found',
+    sortKey: 'hint',
+    width: { fixed: 7 },
+    cell: (s) =>
+      s.hint ? <span class={`status-tag ${statusClass(s.hint.status)}`}>{statusLabel(s.hint.status)}</span> : '—',
+  },
+];
 
 export default function ChecksView() {
   let searchElement!: HTMLInputElement;
-  let scrollElement!: HTMLDivElement;
 
   onMount(() => searchElement.focus());
 
-  /** Our locations that someone has a hint for (and that are not found yet). */
-  const hinted = createMemo(() => {
-    const set = new Set<number>();
-    for (const hint of hints()) if (hint.fromMe && !hint.found) set.add(hint.locationId);
-    return set;
+  /**
+   * The hints for items in our world, by location. Found ones included, so a checked location
+   * still shows what was there. One per location: a hint's key is finder and location.
+   */
+  const hintsHere = createMemo(() => {
+    const map = new Map<number, HintRow>();
+    // Hidden means no row has a hint at all, so search and sorting cannot give one away either.
+    if (checksHideHints()) return map;
+    for (const hint of hints()) if (hint.fromMe) map.set(hint.locationId, hint);
+    return map;
   });
 
-  /** Every row with its state, display name and region; rebuilt when the data changes, not per keystroke. */
+  /** Every row with its state, display name, region and hint; rebuilt when the data changes, not per keystroke. */
   const all = createMemo(() => {
     const result = logicResult();
     const details = logicDetails();
-    const hintedNow = hinted();
+    const byLocation = hintsHere();
     return slotChecks().map((row): ShownRow & { text: string } => {
       const alias = details?.aliases.get(row.id);
       const region = details?.regions.get(row.id) ?? '';
       const name = alias ? `${row.name} (${alias})` : row.name;
+      const hint = byLocation.get(row.id);
       return {
         row,
         state: checkState(row, result),
         name,
         region,
-        hinted: hintedNow.has(row.id),
-        text: `${name}\u0000${region}`.toLowerCase(),
+        hint,
+        text: `${name}\u0000${region}\u0000${hint ? `${hint.receiverName}\u0000${hint.itemName}` : ''}`.toLowerCase(),
       };
     });
   });
@@ -109,17 +167,17 @@ export default function ChecksView() {
         ? byName
         : key === 'region'
           ? (a: ShownRow, b: ShownRow) => compareText(a.region, b.region) || byName(a, b)
-          : (a: ShownRow, b: ShownRow) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || byName(a, b);
-    return rows.sort((a, b) => sign * compare(a, b));
-  });
-
-  const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
-    get count() {
-      return visible().length;
-    },
-    getScrollElement: () => scrollElement,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 15,
+          : key === 'item'
+            ? (a: ShownRow, b: ShownRow) => compareText(a.hint?.itemName ?? '', b.hint?.itemName ?? '') || byName(a, b)
+            : key === 'hint'
+              ? (a: ShownRow, b: ShownRow) =>
+                  statusRank(a.hint?.status ?? 0) - statusRank(b.hint?.status ?? 0) || byName(a, b)
+              : (a: ShownRow, b: ShownRow) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || byName(a, b);
+    // Sorted by item or hint, rows without a hint go last in either direction.
+    const byHintFirst = key === 'item' || key === 'hint';
+    return rows.sort(
+      (a, b) => (byHintFirst ? Number(!a.hint) - Number(!b.hint) : 0) || sign * compare(a, b),
+    );
   });
 
   function toggleSort(key: ChecksSortKey) {
@@ -128,16 +186,6 @@ export default function ChecksView() {
       setChecksSortKey(key);
       setChecksSortDir('asc');
     }
-  }
-
-  function HeaderCell(props: { key: ChecksSortKey; children: string; title?: string }) {
-    return (
-      <div class="hist-hcell" title={props.title}>
-        <SortButton active={checksSortKey() === props.key} dir={checksSortDir()} onClick={() => toggleSort(props.key)}>
-          {props.children}
-        </SortButton>
-      </div>
-    );
   }
 
   const phase = () => logicStatus().phase;
@@ -217,7 +265,7 @@ export default function ChecksView() {
             onKeyDown={(event) => {
               if (event.key === 'Escape') setChecksSearch('');
             }}
-            placeholder="Search locations and regions…  (all words must match)"
+            placeholder="Search locations, regions and hinted items…  (all words must match)"
             aria-label="Search your checks"
             spellcheck={false}
           />
@@ -232,6 +280,14 @@ export default function ChecksView() {
             <option value="all">All</option>
           </select>
         </label>
+        <label class="check" title="Show “—” in the Item and Status columns for every location">
+          <input
+            type="checkbox"
+            checked={checksHideHints()}
+            onChange={(event) => setChecksHideHints(event.currentTarget.checked)}
+          />
+          Hide hints
+        </label>
         <div class="hint-meta">
           <span class="hint-count" aria-live="polite">
             {visible().length} of {slotChecks().length} locations
@@ -239,69 +295,21 @@ export default function ChecksView() {
         </div>
       </div>
 
-      <div class="hist-wrap">
-        <div class="hist-scroll" ref={scrollElement}>
-          <Show
-            when={visible().length > 0}
-            fallback={
-              <p class="empty">
-                {slotChecks().length > 0
-                  ? 'No locations match these filters.'
-                  : status() === 'connected'
-                    ? 'This slot has no locations.'
-                    : 'Connect to a room to see your checks.'}
-              </p>
-            }
-          >
-            <div class="hist-inner checks-inner">
-              <div class="hist-head checks-grid">
-                <HeaderCell key="status" title="In logic first, then glitched, then out of logic, then checked">
-                  Status
-                </HeaderCell>
-                <HeaderCell key="location">Location</HeaderCell>
-                <HeaderCell key="region" title="The region the location is in, from the game’s logic">
-                  Region
-                </HeaderCell>
-              </div>
-              <div class="hist-body" style={{ height: `${virtualizer.getTotalSize()}px` }}>
-                <For each={virtualizer.getVirtualItems()}>
-                  {(item) => {
-                    const shown = createMemo(() => visible()[item.index]);
-                    return (
-                      <div
-                        class="hist-row checks-grid"
-                        style={{ height: `${ROW_HEIGHT}px`, transform: `translateY(${item.start}px)` }}
-                      >
-                        <Show when={shown()}>
-                          {(s) => (
-                            <>
-                              <div class={`cell ck-${s().state}`} title={STATE_TITLES[s().state]}>
-                                {STATE_LABELS[s().state]}
-                                <Show when={s().hinted && s().state !== 'checked'}>
-                                  <span class="ck-hinted" title="Someone has a hint for the item here">
-                                    {' '}
-                                    · hinted
-                                  </span>
-                                </Show>
-                              </div>
-                              <div class="cell" title={s().name}>
-                                <span class="loc">{s().name}</span>
-                              </div>
-                              <div class="cell" title={s().region}>
-                                {s().region || '—'}
-                              </div>
-                            </>
-                          )}
-                        </Show>
-                      </div>
-                    );
-                  }}
-                </For>
-              </div>
-            </div>
-          </Show>
-        </div>
-      </div>
+      <DataTable
+        columns={COLUMNS}
+        rows={visible()}
+        measureRows={all()}
+        sortKey={checksSortKey()}
+        sortDir={checksSortDir()}
+        onSort={toggleSort}
+        empty={
+          slotChecks().length > 0
+            ? 'No locations match these filters.'
+            : status() === 'connected'
+              ? 'This slot has no locations.'
+              : 'Connect to a room to see your checks.'
+        }
+      />
     </div>
   );
 }

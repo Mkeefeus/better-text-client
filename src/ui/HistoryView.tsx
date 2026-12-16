@@ -1,5 +1,4 @@
-import { createMemo, createSignal, For, onMount, Show } from 'solid-js';
-import { createVirtualizer } from '@tanstack/solid-virtual';
+import { createSignal, createMemo, onMount, Show } from 'solid-js';
 import { status } from '../state/connection';
 import { compareText, matchesClass, searchTerms } from '../state/filtering';
 import {
@@ -25,13 +24,9 @@ import {
 import type { HistorySortKey } from '../state/history';
 import { itemClass } from '../state/style';
 import type { HistoryRow } from '../state/types';
-import { ItemTypeSelect, PlayerSelect, SortButton } from './FilterControls';
-
-/**
- * Fixed row height: every row is a single line (long names are cut off with an ellipsis and
- * shown in full as a tooltip), so the virtualizer never has to measure rows.
- */
-const ROW_HEIGHT = 28;
+import DataTable, { ROW_HEIGHT } from './DataTable';
+import type { Column } from './DataTable';
+import { ItemTypeSelect, PlayerSelect } from './FilterControls';
 
 function compareBy(key: HistorySortKey): (a: HistoryRow, b: HistoryRow) => number {
   switch (key) {
@@ -56,9 +51,52 @@ const TIME_TITLES = {
     'Found at a time that is not known: before this client first connected to the room, or while it was away with nothing recorded to place it by.',
 } as const;
 
+const COLUMNS: readonly Column<HistoryRow, HistorySortKey>[] = [
+  {
+    header: 'Time',
+    title:
+      'When it was found. Exact for finds seen while connected; ≈ marks an estimate for finds made while this client was away; “earlier” means the time is not known.',
+    sortKey: 'time',
+    width: { min: 6, max: 12, text: (r) => r.timeLabel },
+    cell: (r) => r.timeLabel,
+    cellClass: (r) => `time ${r.timeKind}`,
+    cellTitle: (r) => TIME_TITLES[r.timeKind],
+  },
+  {
+    header: 'Item',
+    sortKey: 'item',
+    width: { min: 9, max: 26, text: (r) => r.itemName },
+    cell: (r) => <span class={itemClass(r.itemFlags)}>{r.itemName}</span>,
+    cellTitle: (r) => `${r.itemName} (${r.receiverGame})`,
+  },
+  {
+    header: 'Location',
+    sortKey: 'location',
+    width: { min: 9, max: 32, text: (r) => r.locationName },
+    cell: (r) => <span class="loc">{r.locationName}</span>,
+    cellTitle: (r) => `${r.locationName} (${r.finderGame})`,
+  },
+  {
+    header: 'Found in',
+    sortKey: 'finder',
+    width: { min: 6, max: 14, text: (r) => r.finderName },
+    cell: (r) => r.finderName,
+    cellClass: (r) => (r.fromMe ? 'p-self' : 'p-other'),
+    cellTitle: (r) => r.finderName,
+  },
+  {
+    header: 'For',
+    sortKey: 'receiver',
+    width: { min: 6, max: 14, text: (r) => r.receiverName },
+    cell: (r) => r.receiverName,
+    cellClass: (r) => (r.forMe ? 'p-self' : 'p-other'),
+    cellTitle: (r) => r.receiverName,
+  },
+];
+
 export default function HistoryView() {
   let searchElement!: HTMLInputElement;
-  let scrollElement!: HTMLDivElement;
+  let scrollElement: HTMLDivElement | undefined;
 
   onMount(() => searchElement.focus());
 
@@ -102,17 +140,8 @@ export default function HistoryView() {
     return rows.sort((a, b) => (descending ? -1 : 1) * compare(a, b));
   });
 
-  const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
-    get count() {
-      return visible().length;
-    },
-    getScrollElement: () => scrollElement,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 15,
-  });
-
-  function onScroll() {
-    const top = scrollElement.scrollTop;
+  function onScroll(element: HTMLDivElement) {
+    const top = element.scrollTop;
     if (frozenSeq() === undefined) {
       if (top > ROW_HEIGHT * 2 && canFreeze()) setFrozenSeq(newestSeq());
     } else if (top <= ROW_HEIGHT) {
@@ -122,7 +151,7 @@ export default function HistoryView() {
 
   function showNew() {
     setFrozenSeq(undefined);
-    scrollElement.scrollTop = 0;
+    if (scrollElement) scrollElement.scrollTop = 0;
   }
 
   function toggleSort(key: HistorySortKey) {
@@ -133,20 +162,6 @@ export default function HistoryView() {
       // Newest first is the useful way to read the time column; names read best A to Z.
       setHistorySortDir(key === 'time' ? 'desc' : 'asc');
     }
-  }
-
-  function HeaderCell(props: { key: HistorySortKey; children: string; title?: string }) {
-    return (
-      <div class="hist-hcell" title={props.title}>
-        <SortButton
-          active={historySortKey() === props.key}
-          dir={historySortDir()}
-          onClick={() => toggleSort(props.key)}
-        >
-          {props.children}
-        </SortButton>
-      </div>
-    );
   }
 
   return (
@@ -212,78 +227,29 @@ export default function HistoryView() {
         always, other players’ only with the room link set at the top. Each player’s items stay in their real order.
       </p>
 
-      <div class="hist-wrap">
-        <div class="hist-scroll" ref={scrollElement} onScroll={onScroll}>
-          <Show
-            when={visible().length > 0}
-            fallback={
-              <p class="empty">
-                {history().length > 0
-                  ? 'No items match these filters.'
-                  : status() === 'connected'
-                    ? 'No items found yet. New finds show up here as they happen.'
-                    : 'Connect to a room to see found items.'}
-              </p>
-            }
-          >
-            <div class="hist-inner">
-              <div class="hist-head">
-                <HeaderCell
-                  key="time"
-                  title="When it was found. Exact for finds seen while connected; ≈ marks an estimate for finds made while this client was away; “earlier” means the time is not known."
-                >
-                  Time
-                </HeaderCell>
-                <HeaderCell key="item">Item</HeaderCell>
-                <HeaderCell key="location">Location</HeaderCell>
-                <HeaderCell key="finder">Found in</HeaderCell>
-                <HeaderCell key="receiver">For</HeaderCell>
-              </div>
-              <div class="hist-body" style={{ height: `${virtualizer.getTotalSize()}px` }}>
-                <For each={virtualizer.getVirtualItems()}>
-                  {(item) => {
-                    const row = createMemo(() => visible()[item.index]);
-                    return (
-                      <div
-                        class="hist-row"
-                        style={{ height: `${ROW_HEIGHT}px`, transform: `translateY(${item.start}px)` }}
-                      >
-                        <Show when={row()}>
-                          {(r) => (
-                            <>
-                              <div class={`cell time ${r().timeKind}`} title={TIME_TITLES[r().timeKind]}>
-                                {r().timeLabel}
-                              </div>
-                              <div class="cell" title={`${r().itemName} (${r().receiverGame})`}>
-                                <span class={itemClass(r().itemFlags)}>{r().itemName}</span>
-                              </div>
-                              <div class="cell" title={`${r().locationName} (${r().finderGame})`}>
-                                <span class="loc">{r().locationName}</span>
-                              </div>
-                              <div class={`cell ${r().fromMe ? 'p-self' : 'p-other'}`} title={r().finderName}>
-                                {r().finderName}
-                              </div>
-                              <div class={`cell ${r().forMe ? 'p-self' : 'p-other'}`} title={r().receiverName}>
-                                {r().receiverName}
-                              </div>
-                            </>
-                          )}
-                        </Show>
-                      </div>
-                    );
-                  }}
-                </For>
-              </div>
-            </div>
-          </Show>
-        </div>
-
+      <DataTable
+        columns={COLUMNS}
+        rows={visible()}
+        measureRows={history()}
+        sortKey={historySortKey()}
+        sortDir={historySortDir()}
+        onSort={toggleSort}
+        ref={(element) => (scrollElement = element)}
+        onScroll={onScroll}
+        empty={
+          history().length > 0
+            ? 'No items match these filters.'
+            : status() === 'connected'
+              ? 'No items found yet. New finds show up here as they happen.'
+              : 'Connect to a room to see found items.'
+        }
+      >
         <Show when={pending() > 0}>
           <button type="button" class="hist-pill" onClick={showNew}>
             ↑ {pending()} new
           </button>
         </Show>
-      </div>
+      </DataTable>
     </div>
   );
 }
