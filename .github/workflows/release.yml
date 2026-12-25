@@ -5,6 +5,10 @@ name: Release
 #
 #   git tag v0.2.0 && git push origin v0.2.0
 #
+# Before tagging, bump the version in package.json and write the release notes in
+# release-notes/<version>.md (what changed, for users). The release body is that file, then
+# release-notes/downloads.md (which file to download), then a link to the full changelog.
+#
 # Tags containing a hyphen (v0.2.0-beta.1) are published as pre-releases.
 on:
   push:
@@ -28,6 +32,8 @@ jobs:
       release_id: ${{ steps.create.outputs.release_id }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # every tag, to find the previous release for the changelog link
 
       # The app version lives only in package.json: tauri.conf.json points at it, and the
       # version in src-tauri/Cargo.toml is not used for anything.
@@ -51,6 +57,29 @@ jobs:
             exit 1
           fi
 
+      - name: Assemble the release notes
+        run: |
+          notes="release-notes/${GITHUB_REF_NAME#v}.md"
+          if [ ! -s "$notes" ]; then
+            echo "::error::$notes is missing or empty. Write the release notes there, commit, then re-tag."
+            exit 1
+          fi
+
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          if [ -n "$previous" ]; then
+            changelog="https://github.com/${GITHUB_REPOSITORY}/compare/${previous}...${GITHUB_REF_NAME}"
+          else
+            changelog="https://github.com/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}"
+          fi
+
+          {
+            cat "$notes"
+            printf '\n'
+            cat release-notes/downloads.md
+            printf '\n**Full Changelog**: %s\n' "$changelog"
+          } > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md" # shows the body in the log
+
       - name: Create draft release
         id: create
         run: |
@@ -59,7 +88,7 @@ jobs:
             -f name="better-text-client ${GITHUB_REF_NAME}" \
             -F draft=true \
             -F prerelease=${{ contains(github.ref_name, '-') }} \
-            -F generate_release_notes=true \
+            -F body=@"$RUNNER_TEMP/release-notes.md" \
             --jq .id)
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
 
