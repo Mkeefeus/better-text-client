@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js';
 import type { SortDir } from './filtering';
+import { unhideChecks } from './hiddenChecks';
 
 // The Checks tab: every location of the connected slot, and which of the missing ones are in
 // logic. "In logic" comes from Universal Tracker, run through the user's own Archipelago install
@@ -97,6 +98,7 @@ export function beginLogicSlot(
   missing.clear();
   storage.clear();
   for (const id of missingNow) missing.add(id);
+  unhideChecks(checked); // checked while away: a hidden check is unhidden once it is done
   const row = (id: number, isChecked: boolean): CheckRow => {
     const name = locationName(id);
     return { id, name, checked: isChecked, search: name.toLowerCase() };
@@ -122,6 +124,7 @@ export function markLogicChecked(ids: readonly number[]) {
   if (!slot) return;
   const fresh = new Set(ids.filter((id) => missing.delete(id)));
   if (fresh.size === 0) return;
+  unhideChecks(fresh);
   setSlotChecks((rows) => rows.map((row) => (fresh.has(row.id) ? { ...row, checked: true } : row)));
   inputListener?.({ kind: 'missing' });
 }

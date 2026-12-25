@@ -1,6 +1,7 @@
 import { createEffect, createSignal } from 'solid-js';
 import { sendText } from '../adapter/archipelago';
 import { status } from '../state/connection';
+import { setTab } from '../state/tabs';
 
 const MAX_HISTORY = 100;
 // Kept at module level so it survives the component being re-created.
@@ -27,6 +28,7 @@ export default function CommandInput() {
 
     const result = sendText(value);
     if (result === 'not-connected') return; // keep what was typed
+    setTab('log'); // so the message and any reply are visible
 
     if (history[history.length - 1] !== value) history.push(value);
     if (history.length > MAX_HISTORY) history.shift();

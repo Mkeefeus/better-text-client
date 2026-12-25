@@ -1,7 +1,8 @@
-import { createMemo, onMount, Show } from 'solid-js';
+import { createMemo, createSignal, onMount, Show } from 'solid-js';
 import { chooseArchipelagoFolder, disableLogic, enableLogic, restartLogic } from '../adapter/logic';
 import { status } from '../state/connection';
 import { compareText, searchTerms } from '../state/filtering';
+import { hiddenChecks, setCheckHidden, setShowHiddenChecks, showHiddenChecks } from '../state/hiddenChecks';
 import { hints } from '../state/hints';
 import {
   archipelagoPath,
@@ -26,6 +27,7 @@ import {
 import type { CheckRow, CheckState, ChecksShow, ChecksSortKey } from '../state/logic';
 import { itemClass, statusClass, statusLabel, statusRank } from '../state/style';
 import type { HintRow } from '../state/types';
+import ContextMenu from './ContextMenu';
 import DataTable from './DataTable';
 import type { Column } from './DataTable';
 
@@ -50,6 +52,11 @@ interface ShownRow {
   state: CheckState;
   name: string;
   region: string;
+  /**
+   * Hidden by the user (right-click > Hide); only listed when "Show hidden checks" is on, and left
+   * out of every count but the Hidden one. Never true for a checked location.
+   */
+  hidden: boolean;
   /** The hint for the item at this location, if anyone has one. */
   hint: HintRow | undefined;
 }
@@ -127,6 +134,7 @@ export default function ChecksView() {
     const result = logicResult();
     const details = logicDetails();
     const byLocation = hintsHere();
+    const hidden = hiddenChecks();
     return slotChecks().map((row): ShownRow & { text: string } => {
       const alias = details?.aliases.get(row.id);
       const region = details?.regions.get(row.id) ?? '';
@@ -137,6 +145,7 @@ export default function ChecksView() {
         state: checkState(row, result),
         name,
         region,
+        hidden: !row.checked && hidden.has(row.id),
         hint,
         text: `${name}\u0000${region}\u0000${hint ? `${hint.receiverName}\u0000${hint.itemName}` : ''}`.toLowerCase(),
       };
@@ -145,14 +154,20 @@ export default function ChecksView() {
 
   const counts = createMemo(() => {
     const tally: Record<CheckState, number> = { 'in-logic': 0, glitched: 0, 'out-of-logic': 0, unknown: 0, checked: 0 };
-    for (const shown of all()) tally[shown.state]++;
-    return tally;
+    let hidden = 0;
+    for (const shown of all()) {
+      if (shown.hidden) hidden++;
+      else tally[shown.state]++;
+    }
+    return { ...tally, hidden, listed: all().length - hidden };
   });
 
   const visible = createMemo(() => {
     const terms = searchTerms(checksSearch());
     const show = checksShow();
+    const withHidden = showHiddenChecks();
     const rows = all().filter((shown) => {
+      if (shown.hidden && !withHidden) return false;
       if (show === 'open' && shown.state === 'checked') return false;
       if (show === 'in-logic' && shown.state !== 'in-logic') return false;
       if (show === 'out-of-logic' && shown.state !== 'out-of-logic' && shown.state !== 'glitched') return false;
@@ -188,6 +203,17 @@ export default function ChecksView() {
     }
   }
 
+  // The right-click menu on a row: where it is, and the row it was opened on.
+  const [menu, setMenu] = createSignal<{ x: number; y: number; row: ShownRow }>();
+  function openMenu(row: ShownRow | undefined, event: MouseEvent) {
+    if (!row) return;
+    event.preventDefault();
+    setMenu({ x: event.clientX, y: event.clientY, row });
+  }
+
+  /** Rows listed, hidden ones left out (they only count towards Hidden). */
+  const visibleCount = createMemo(() => visible().reduce((n, shown) => n + Number(!shown.hidden), 0));
+
   const phase = () => logicStatus().phase;
   const hasResult = () => logicResult() !== undefined;
   const count = (state: CheckState) => (hasResult() ? String(counts()[state]) : '—');
@@ -204,8 +230,13 @@ export default function ChecksView() {
             </Show>
             <span class="ck-out-of-logic">Out of logic {count('out-of-logic')}</span>
             <span>
-              Checked {counts().checked} of {slotChecks().length}
+              Checked {counts().checked} of {counts().listed}
             </span>
+            <Show when={counts().hidden > 0}>
+              <span class="ck-hidden" title="Locations you hid (right-click > Hide). Not counted anywhere else.">
+                Hidden {counts().hidden}
+              </span>
+            </Show>
           </p>
           <p
             class={`logic-message phase-${phase()}`}
@@ -288,9 +319,17 @@ export default function ChecksView() {
           />
           Hide hints
         </label>
+        <label class="check" title="List the locations you hid (right-click a location to hide or unhide it)">
+          <input
+            type="checkbox"
+            checked={showHiddenChecks()}
+            onChange={(event) => setShowHiddenChecks(event.currentTarget.checked)}
+          />
+          Show hidden checks
+        </label>
         <div class="hint-meta">
           <span class="hint-count" aria-live="polite">
-            {visible().length} of {slotChecks().length} locations
+            {visibleCount()} of {counts().listed} locations
           </span>
         </div>
       </div>
@@ -302,6 +341,8 @@ export default function ChecksView() {
         sortKey={checksSortKey()}
         sortDir={checksSortDir()}
         onSort={toggleSort}
+        rowClass={(shown) => (shown.hidden ? 'ck-hidden-row' : '')}
+        onContextMenu={openMenu}
         empty={
           slotChecks().length > 0
             ? 'No locations match these filters.'
@@ -310,6 +351,28 @@ export default function ChecksView() {
               : 'Connect to a room to see your checks.'
         }
       />
+
+      <Show when={menu()}>
+        {(open) => (
+          <ContextMenu
+            x={open().x}
+            y={open().y}
+            label="Check"
+            onClose={() => setMenu(undefined)}
+            items={[
+              open().row.hidden
+                ? { kind: 'action', label: 'Unhide', onSelect: () => setCheckHidden(open().row.row.id, false) }
+                : {
+                    kind: 'action',
+                    label: 'Hide',
+                    // A checked location cannot be hidden: it is done.
+                    disabled: open().row.row.checked,
+                    onSelect: () => setCheckHidden(open().row.row.id, true),
+                  },
+            ]}
+          />
+        )}
+      </Show>
     </div>
   );
 }

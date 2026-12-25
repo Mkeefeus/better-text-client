@@ -226,16 +226,21 @@ export function completionByGame(stat: TrackerStatic, dynamic: TrackerDynamic, t
   }
 
   const groups = new Set(stat.groups);
-  const byGame = new Map<string, GameCompletion>();
+  const rows: GameCompletion[] = [];
+  const perGame = new Map<string, number>();
   for (const player of stat.players) {
     if (player.team !== team || groups.has(player.player) || player.total <= 0 || !player.game) continue;
-    const row = byGame.get(player.game) ?? { game: player.game, players: 0, checked: 0, total: 0 };
-    row.players++;
-    row.checked += Math.min(checked.get(player.player) ?? 0, player.total);
-    row.total += player.total;
-    byGame.set(player.game, row);
+    perGame.set(player.game, (perGame.get(player.game) ?? 0) + 1);
+    rows.push({
+      game: player.game,
+      slot: player.player,
+      shared: false,
+      checked: Math.min(checked.get(player.player) ?? 0, player.total),
+      total: player.total,
+    });
   }
-  return [...byGame.values()].sort((a, b) => a.game.localeCompare(b.game));
+  for (const row of rows) row.shared = (perGame.get(row.game) ?? 0) > 1;
+  return rows.sort((a, b) => a.game.localeCompare(b.game) || a.slot - b.slot);
 }
 
 /** slot -> game for the players of one team (groups left out), used to confirm it is the right room. */

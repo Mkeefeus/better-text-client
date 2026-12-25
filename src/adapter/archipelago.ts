@@ -4,6 +4,7 @@
 import { Client, LoginError, slotTypes } from 'archipelago.js';
 import type { API, MessageNode } from 'archipelago.js';
 import { portFromAddress, setHintPoints, setIdentity, setRoster, setServerPort, setStatus } from '../state/connection';
+import { openHiddenChecks } from '../state/hiddenChecks';
 import { clearHints, replaceHints } from '../state/hints';
 import { addHistory, clearHistory, getHistoryRow, retimeHistory } from '../state/history';
 import type { NewHistoryRow, RowTime } from '../state/history';
@@ -172,6 +173,7 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
       if (!isCurrent()) return;
       const info = packet.slot_info[packet.slot];
       const game = info?.game ?? '';
+      openHiddenChecks(`${seedName}|${packet.team}|${packet.slot}`);
       beginLogicSlot(
         {
           game,

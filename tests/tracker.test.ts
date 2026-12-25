@@ -346,16 +346,17 @@ describe('completionByGame', () => {
     expect(lean.players).toHaveLength(6);
   });
 
-  test('sums over the players of each game, leaving out groups, empty players and other teams', () => {
+  test('one row per player, a game played by two marked shared; groups, empty players and other teams left out', () => {
     expect(completionByGame(lean, dynamicPayload(), 0)).toEqual([
-      { game: 'Alpha', players: 2, checked: 40, total: 150 },
-      { game: 'Beta', players: 1, checked: 50, total: 200 },
+      { game: 'Alpha', slot: 1, shared: true, checked: 30, total: 100 },
+      { game: 'Alpha', slot: 2, shared: true, checked: 10, total: 50 },
+      { game: 'Beta', slot: 3, shared: false, checked: 50, total: 200 },
     ]);
   });
 
   test('another team is computed separately', () => {
     expect(completionByGame(lean, dynamicPayload(), 1)).toEqual([
-      { game: 'Alpha', players: 1, checked: 100, total: 100 },
+      { game: 'Alpha', slot: 1, shared: false, checked: 100, total: 100 },
     ]);
   });
 
@@ -363,6 +364,7 @@ describe('completionByGame', () => {
     const rows = completionByGame(lean, dynamicPayload([{ team: 0, player: 1, locations: range(500) }]), 0);
     expect(rows[0].checked).toBe(100);
     expect(rows[1].checked).toBe(0);
+    expect(rows[2].checked).toBe(0);
   });
 
   test('a player with no locations never makes a row (nothing divides by zero)', () => {
@@ -460,7 +462,7 @@ describe('loading and refreshing', () => {
     startTracker({ origin, id: 'GOOD' }, 0);
     expect(trackerStatus()).toBe('loading');
     expect(await until(() => trackerStatus() === 'ready')).toBe(true);
-    expect(completion().map((r) => `${r.game}:${r.checked}/${r.total}`)).toEqual(['Alpha:40/150', 'Beta:50/200']);
+    expect(completion().map((r) => `${r.game}:${r.checked}/${r.total}`)).toEqual(['Alpha:30/100', 'Alpha:10/50', 'Beta:50/200']);
     expect(trackerSlots()).toEqual({ 1: 'Alpha', 2: 'Alpha', 3: 'Beta', 5: 'Gamma' }); // for the wrong-room guard
     expect(getTrackerFinds()).toEqual([[{ finder: 2, receiver: 1, location: 5, item: 7, flags: 1 }]]); // for History
     expect(trackerUpdated()).toMatch(/^\d\d:\d\d:\d\d$/);
@@ -474,7 +476,7 @@ describe('loading and refreshing', () => {
 
   test('restarting on the same link does not refetch the static data, and keeps showing the data', async () => {
     startTracker({ origin, id: 'GOOD' }, 0); // e.g. the user's team became known
-    expect(completion()).toHaveLength(2); // still shown while refreshing
+    expect(completion()).toHaveLength(3); // still shown while refreshing
     expect(await until(() => calls['/api/tracker/GOOD'] === 2 && trackerStatus() === 'ready')).toBe(true);
     expect(calls['/api/static_tracker/GOOD']).toBe(1);
   });
@@ -513,9 +515,9 @@ describe('switching and stopping', () => {
     startTracker({ origin, id: 'SLOW' }, 0);
     await wait(50);
     startTracker({ origin, id: 'GOOD' }, 0);
-    expect(await until(() => trackerStatus() === 'ready' && completion().length === 2)).toBe(true);
+    expect(await until(() => trackerStatus() === 'ready' && completion().length === 3)).toBe(true);
     await wait(900); // the slow response is back by now
-    expect(completion().map((r) => `${r.game}:${r.checked}`)).toEqual(['Alpha:40', 'Beta:50']);
+    expect(completion().map((r) => `${r.game}:${r.checked}`)).toEqual(['Alpha:30', 'Alpha:10', 'Beta:50']);
     expect(trackerStatus()).toBe('ready');
     expect(trackerError()).toBe('');
   });
@@ -534,7 +536,7 @@ describe('switching and stopping', () => {
 // --------------------------------------------------------------------------- one link finds everything
 
 const roomLink = (id: string) => ({ kind: 'room' as const, origin, id });
-const loadedRoom = () => roomStatus() === 'ready' && trackerStatus() === 'ready' && completion().length === 2;
+const loadedRoom = () => roomStatus() === 'ready' && trackerStatus() === 'ready' && completion().length === 3;
 
 describe('a room link', () => {
   test('loads the room details, then the tracker the room names', async () => {
@@ -543,7 +545,7 @@ describe('a room link', () => {
     expect(await until(loadedRoom)).toBe(true);
     expect(websiteRoom()).toMatchObject({ trackerId: 'GOOD', lastPort: 57380, timeoutSeconds: 7200 });
     expect(websiteRoom()?.players).toHaveLength(3);
-    expect(completion().map((r) => `${r.game}:${r.checked}/${r.total}`)).toEqual(['Alpha:40/150', 'Beta:50/200']);
+    expect(completion().map((r) => `${r.game}:${r.checked}/${r.total}`)).toEqual(['Alpha:30/100', 'Alpha:10/50', 'Beta:50/200']);
   });
 
   test('only the download on the same site is kept', () => {
@@ -575,7 +577,7 @@ describe('a room link', () => {
       expect(calls['/api/tracker/OTHER'] ?? 0).toBe(0);
       changingRoomTracker = 'OTHER';
       expect(await until(() => (calls['/api/tracker/OTHER'] ?? 0) >= 1)).toBe(true);
-      expect(await until(() => trackerStatus() === 'ready' && completion().length === 2)).toBe(true);
+      expect(await until(() => trackerStatus() === 'ready' && completion().length === 3)).toBe(true);
       expect(calls['/api/static_tracker/OTHER']).toBe(1);
     } finally {
       timing.roomPollMs = 60_000;
@@ -614,7 +616,7 @@ describe('a room link', () => {
   test('a tracker link on its own gives the completion, with no room details', async () => {
     startSite({ kind: 'tracker', origin, id: 'GOOD' }, 0);
     expect(websiteRoom()).toBeUndefined();
-    expect(await until(() => trackerStatus() === 'ready' && completion().length === 2)).toBe(true);
+    expect(await until(() => trackerStatus() === 'ready' && completion().length === 3)).toBe(true);
     expect(websiteRoom()).toBeUndefined();
     expect(roomStatus()).toBe('idle');
     stopSite();

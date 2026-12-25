@@ -9,6 +9,7 @@ import type { ItemCounts } from '../state/stats';
 import { clientStatusClass, clientStatusLabel, permissionLabel } from '../state/style';
 import {
   completion,
+  type GameCompletion,
   linkTrusted,
   portCheck,
   siteLink,
@@ -225,16 +226,23 @@ export default function StatsView() {
     }
   };
   const lobby = createMemo(() => {
-    let players = 0;
     let checked = 0;
     let total = 0;
     for (const row of completion()) {
-      players += row.players;
       checked += row.checked;
       total += row.total;
     }
-    return { players, checked, total };
+    return { players: completion().length, checked, total };
   });
+  // slot -> name, from the connection, else from the website's room details.
+  const slotNames = createMemo(() => {
+    const names = new Map<number, string>();
+    for (const player of site()?.players ?? []) names.set(player.slot, player.name);
+    for (const entry of roster()) names.set(entry.slot, entry.name);
+    return names;
+  });
+  const gameLabel = (row: GameCompletion) =>
+    row.shared ? `${row.game} (${slotNames().get(row.slot) ?? `Player ${row.slot}`})` : row.game;
 
   return (
     <div class="stats">
@@ -416,7 +424,7 @@ export default function StatsView() {
         <Card
           title="Completion by game"
           wide
-          note="Locations checked over all locations, summed over every player of each game. Needs the room link."
+          note="Locations checked over all locations, for each player's game. A game played by more than one player has a row per player. Needs the room link."
         >
           <p class="stat-note stat-status">
             {parseSiteLink(siteLink()).ok ? 'Uses the room link from the bar at the top.' : 'Add the room link in the bar at the top to fill this in.'}
@@ -429,7 +437,6 @@ export default function StatsView() {
               <thead>
                 <tr>
                   <th>Game</th>
-                  <th class="num">Players</th>
                   <th class="num">Checks</th>
                   <th>Completion</th>
                 </tr>
@@ -441,15 +448,13 @@ export default function StatsView() {
                     <tr>
                       <td>{DASH}</td>
                       <td class="num">{DASH}</td>
-                      <td class="num">{DASH}</td>
                       <td>{DASH}</td>
                     </tr>
                   }
                 >
                   {(row) => (
                     <tr>
-                      <td>{row.game}</td>
-                      <td class="num">{count(row.players)}</td>
+                      <td>{gameLabel(row)}</td>
                       <td class="num">
                         {count(row.checked)} / {count(row.total)}
                       </td>
@@ -465,8 +470,10 @@ export default function StatsView() {
                   )}
                 </For>
                 <tr class="total-row">
-                  <td>Lobby total</td>
-                  <td class="num">{completion().length > 0 ? count(lobby().players) : DASH}</td>
+                  <td>
+                    Lobby total
+                    {completion().length > 0 ? ` (${count(lobby().players)} ${lobby().players === 1 ? 'player' : 'players'})` : ''}
+                  </td>
                   <td class="num">
                     {completion().length > 0 ? `${count(lobby().checked)} / ${count(lobby().total)}` : DASH}
                   </td>

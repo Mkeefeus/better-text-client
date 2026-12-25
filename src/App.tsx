@@ -1,4 +1,4 @@
-import { createSignal, Match, onMount, Switch } from 'solid-js';
+import { Match, onMount, Switch } from 'solid-js';
 import { initLogic } from './adapter/logic';
 import ChecksView from './ui/ChecksView';
 import ConnectBar from './ui/ConnectBar';
@@ -9,12 +9,10 @@ import LogView from './ui/LogView';
 import RoomLinkBar from './ui/RoomLinkBar';
 import StatsView from './ui/StatsView';
 import { clearMessages, messages } from './state/messages';
+import { setTab, tab } from './state/tabs';
 import './App.css';
 
-type Tab = 'log' | 'hints' | 'history' | 'checks' | 'stats';
-
 function App() {
-  const [tab, setTab] = createSignal<Tab>('log');
   onMount(initLogic);
 
   return (

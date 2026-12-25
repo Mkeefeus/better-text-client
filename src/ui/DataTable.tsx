@@ -49,6 +49,11 @@ export interface DataTableProps<Row, Key extends string> {
   /** Shown in place of the table when there are no rows. */
   empty: JSX.Element;
   rowClass?: (row: Row) => string;
+  /**
+   * A right-click anywhere in the table: `row` is the row under the pointer, or undefined on the
+   * header or empty space. The handler decides whether to prevent the default menu.
+   */
+  onContextMenu?: (row: Row | undefined, event: MouseEvent) => void;
   /** Receives the scroll element (History holds new rows back while it is scrolled). */
   ref?: (element: HTMLDivElement) => void;
   onScroll?: (element: HTMLDivElement) => void;
@@ -178,7 +183,15 @@ export default function DataTable<Row extends object, Key extends string>(props:
     props.columns.map((c) => ('fixed' in c.width ? `${c.width.fixed}rem` : `minmax(${c.width.min}rem, 1fr)`)).join(' ');
 
   return (
-    <div class="dt-wrap">
+    <div
+      class="dt-wrap"
+      onContextMenu={(event) => {
+        if (!props.onContextMenu) return;
+        const element = (event.target as Element | null)?.closest?.('.dt-row');
+        const index = element ? Number(element.getAttribute('data-index')) : NaN;
+        props.onContextMenu(Number.isInteger(index) ? props.rows[index] : undefined, event);
+      }}
+    >
       <div
         class="dt-scroll"
         ref={(element) => {
@@ -219,6 +232,7 @@ export default function DataTable<Row extends object, Key extends string>(props:
                       {(r) => (
                         <div
                           class={props.rowClass ? `dt-row ${props.rowClass(r())}` : 'dt-row'}
+                          data-index={item.index}
                           style={{ height: `${ROW_HEIGHT}px`, transform: `translateY(${item.start}px)` }}
                         >
                           <For each={props.columns}>

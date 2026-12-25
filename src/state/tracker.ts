@@ -6,10 +6,12 @@ import type { RosterEntry } from './types';
 // and the room's own details from its room API. The game connection only reports check progress
 // for our own slot, so the tracker is the one way to see every player's.
 
-/** Completion for one game, summed over every player of that game. */
+/** Completion for one player's game: one row per player. */
 export interface GameCompletion {
   game: string;
-  players: number;
+  slot: number;
+  /** Another player of the team plays the same game, so the row is labelled with the player too. */
+  shared: boolean;
   checked: number;
   total: number;
 }
