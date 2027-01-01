@@ -20,7 +20,16 @@
 // assert. Messages are handled in order, so the earlier one has certainly been processed.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { connect, disconnect, sendText } from '../src/adapter/archipelago';
+import { adminLogin, connect, disconnect, gameLocations, releaseLocations, sendText } from '../src/adapter/archipelago';
+import {
+  adminError,
+  isAdmin,
+  parseReleaseList,
+  releaseRun,
+  releaseText,
+  releaseTiming,
+  setReleaseText,
+} from '../src/state/release';
 import { hintPoints, identity, roster, status } from '../src/state/connection';
 import { hints } from '../src/state/hints';
 import { history } from '../src/state/history';
@@ -102,6 +111,38 @@ const itemSend = (finder: number, receiver: number, item: number, location: numb
     { text: ')' },
   ],
 });
+
+/** `!admin` as in MultiServer.py: one admin client, and no reply when a location sends nothing. */
+let adminSocket: Socket | undefined;
+/** Runs before each `/send_location`, to change things in the middle of a run. */
+let beforeSendLocation: (count: number) => void = () => {};
+const sendLocationLines: string[] = [];
+const releasable = new Map([['Alice', [1, 11, 12]], ['Bob', [2, 10, 13]]]); // slot name -> slot, its open locations
+const adminSay = (ws: Socket, text: string) => {
+  const reply = (type: string, line: string) => send(ws, { cmd: 'PrintJSON', type, data: [{ text: line }] });
+  const command = text.slice('!admin '.length);
+  if (command.startsWith('/send_location')) {
+    sendLocationLines.push(text);
+    beforeSendLocation(sendLocationLines.length);
+  }
+  const shown = command.startsWith('login') ? '!admin login ******' : text;
+  broadcast({ cmd: 'PrintJSON', type: 'Chat', team: 0, slot: 1, message: shown, data: [{ text: `Alice: ${shown}` }] });
+  if (command.startsWith('login ')) {
+    if (command !== 'login secret') return reply('CommandResult', 'Password incorrect.');
+    adminSocket = ws;
+    return reply('CommandResult', 'Login successful. You can now issue server side commands.');
+  }
+  if (adminSocket !== ws) return reply('CommandResult', 'You must first login using !admin login [password]');
+  const [, player, id] = /^\/send_location "(.*)" (\d+)$/.exec(command) ?? [];
+  const entry = releasable.get(player);
+  if (!entry) return reply('AdminCommandResult', `Didn't find something that closely matches '${player}'`);
+  const [slot, ...open] = entry;
+  const location = Number(id);
+  if (!open.includes(location)) return;
+  releasable.set(player, [slot, ...open.filter((other) => other !== location)]);
+  broadcast(itemSend(slot, 3, 1, location));
+  if (slot === 1) broadcast({ cmd: 'RoomUpdate', checked_locations: [location] });
+};
 
 const server = Bun.serve({
   port: 0,
@@ -186,6 +227,8 @@ const server = Bun.serve({
               flags: myLocations[location]?.flags ?? 0,
             })),
           });
+        } else if (p.cmd === 'Say' && p.text.startsWith('!admin ')) {
+          adminSay(ws, p.text);
         } else if (p.cmd === 'Say') {
           send(ws, {
             cmd: 'PrintJSON', type: 'Chat', team: 0, slot: 1, message: p.text,
@@ -779,6 +822,72 @@ describe('the history cap', () => {
 
     expect(hist().length).toBeGreaterThanOrEqual(20000);
     expect(hist().some((r) => r.id === '2-11')).toBe(false); // the oldest row is gone
+  });
+});
+
+describe('releasing locations', () => {
+  const release = (slot: number, player: string, text: string) =>
+    releaseLocations(slot, player, parseReleaseList(text, slot === 1 ? slotChecks() : gameLocations(slot)));
+  const ended = () => until(() => releaseRun()?.phase !== 'running');
+
+  test('a wrong admin password is reported, the right one logs in, and neither shows in the log', async () => {
+    releaseTiming.item = 100;
+    adminLogin('wrong');
+    expect(await until(() => adminError() !== '')).toBe(true);
+    expect(isAdmin()).toBe(false);
+    adminLogin('secret');
+    expect(await until(isAdmin)).toBe(true);
+    expect(adminError()).toBe('');
+    expect(dump().some((l) => l.includes('secret') || l.includes('wrong'))).toBe(false);
+  });
+
+  test('a list becomes one command per location, by id', async () => {
+    release(1, 'Alice', 'Chest B\nchest c\nNowhere');
+    expect(await ended()).toBe(true);
+    expect(sendLocationLines).toEqual(['!admin /send_location "Alice" 11', '!admin /send_location "Alice" 12']);
+    expect(releaseRun()).toMatchObject({ phase: 'done', total: 2, released: 2, skipped: [] });
+    expect(releaseText()).toBe('Nowhere'); // only the line that was not understood is left
+    expect(await until(() => slotChecks().every((r) => r.checked))).toBe(true);
+  });
+
+  test("another player: the slot name is sent, not the alias, and a location that sends nothing is reported", async () => {
+    sendLocationLines.length = 0;
+    const players = ['Alice', 'Bob', 'Carol'].map((name, i) => ({ team: 0, slot: i + 1, name, alias: name === 'Bob' ? 'Bobby' : name }));
+    broadcast({ cmd: 'RoomUpdate', players });
+    release(2, 'Bobby', 'Chest B\nChest A'); // Bob's Chest B is already checked
+    expect(await ended()).toBe(true);
+    expect(sendLocationLines).toEqual(['!admin /send_location "Bob" 11', '!admin /send_location "Bob" 10']);
+    expect(releaseRun()).toMatchObject({ phase: 'done', released: 1, skipped: ['Chest B'], player: 'Bobby' });
+  });
+
+  test('losing admin in the middle stops the run and keeps what is left', async () => {
+    sendLocationLines.length = 0;
+    beforeSendLocation = (count) => {
+      if (count === 2) adminSocket = undefined; // someone else logged in
+    };
+    release(2, 'Bob', 'Chest A\nChest D\nChest C');
+    expect(await ended()).toBe(true);
+    beforeSendLocation = () => {};
+    expect(releaseRun()).toMatchObject({ phase: 'stopped', released: 0, skipped: ['Chest A'] });
+    expect(isAdmin()).toBe(false);
+    expect(releaseText()).toBe('Chest D\nChest C');
+    await wait(releaseTiming.item * 2); // longer than a next command would take
+    expect(sendLocationLines).toHaveLength(2);
+  });
+
+  test('disconnecting in the middle stops the run, and reconnecting to the room keeps the list', async () => {
+    adminLogin('secret');
+    expect(await until(isAdmin)).toBe(true);
+    release(2, 'Bob', 'Chest A\nChest D');
+    disconnect();
+    expect(releaseRun()).toMatchObject({ phase: 'stopped', message: 'Disconnected.' });
+    expect(isAdmin()).toBe(false);
+    await wait(50);
+    await loginAsAlice();
+    expect(await settledAfterLogin()).toBe(true);
+    expect(releaseText()).toBe('Chest A\nChest D');
+    setReleaseText('');
+    releaseTiming.item = 1000;
   });
 });
 

@@ -30,6 +30,16 @@ import {
 } from '../state/logic';
 import { pushClientMessage, pushMessage } from '../state/messages';
 import {
+  onAdminReply,
+  onCommandReply,
+  onLocationSent,
+  onOwnChat,
+  openReleaseRoom,
+  releaseConnectionLost,
+  startRelease,
+} from '../state/release';
+import type { ParsedList, ReleasableLocation } from '../state/release';
+import {
   countFind,
   finishSentBackfill,
   recordSent,
@@ -197,6 +207,7 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
       const info = packet.slot_info[packet.slot];
       const game = info?.game ?? '';
       openHiddenChecks(`${seedName}|${packet.team}|${packet.slot}`);
+      openReleaseRoom(`${seedName}|${packet.team}|${packet.slot}`);
       beginLogicSlot(
         {
           game,
@@ -365,6 +376,19 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
           rowTime(clock.now(), 'exact'), // seen as it happened
         ),
       ]);
+    }),
+  );
+
+  // What the Release tab needs: admin login replies, and whether each release went through.
+  c.socket.on(
+    'printJSON',
+    safe((packet) => {
+      if (!isCurrent()) return;
+      const text = () => packet.data.map((part) => part.text ?? '').join('');
+      if (packet.type === 'ItemSend') onLocationSent(packet.item.player, packet.item.location);
+      else if (packet.type === 'Chat' && packet.slot === selfSlot) onOwnChat(packet.message);
+      else if (packet.type === 'CommandResult') onCommandReply(text());
+      else if (packet.type === 'AdminCommandResult') onAdminReply(text());
     }),
   );
 
@@ -538,6 +562,7 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
       rejectDropped(new Dropped());
       if (!isCurrent()) return;
       endHistorySession(clock.now()); // from here on, finds are no longer seen live
+      releaseConnectionLost();
       if (quiet) return;
       setStatus('closed');
       pushClientMessage('error', 'Disconnected from server.');
@@ -607,6 +632,7 @@ export function disconnect() {
   if (!c) return;
   client = undefined; // from here on, every callback of this client sees it is stale
   endHistorySession(clock.now());
+  releaseConnectionLost();
   setStatus('closed');
   setHintPoints(undefined);
   pushClientMessage('client', 'Disconnected.');
@@ -641,6 +667,40 @@ export function sendText(input: string): SendResult {
   }
 }
 
+// --- Releasing locations (the Release tab; see state/release.ts) ---------------------
+
+/** Log in as the server's admin. The server masks the password in the line it shows the room. */
+export function adminLogin(password: string): SendResult {
+  return sendText(`!admin login ${password}`);
+}
+
+/**
+ * The locations of another slot's game, by name. This is the game's whole list: the server does
+ * not say which of them are in that player's world or already checked. (For our own slot, use
+ * `slotChecks()`, which is exact.)
+ */
+export function gameLocations(slot: number): ReleasableLocation[] {
+  const game = client?.players.slots[slot]?.game;
+  const table = game === undefined ? undefined : client?.package.findPackage(game)?.locationTable;
+  return Object.entries(table ?? {}).map(([name, id]) => ({ id, name, checked: false }));
+}
+
+/** Release these locations of a slot, one admin command at a time. Progress is in `releaseRun()`. */
+export function releaseLocations(slot: number, player: string, list: ParsedList) {
+  const c = client;
+  // The server looks players up by slot name; `player` may be an alias and is only for display.
+  const slotName = c?.players.slots[slot]?.name;
+  if (!c?.authenticated || slotName === undefined) return;
+  startRelease({
+    slot,
+    slotName,
+    player,
+    locations: list.matched,
+    unknown: list.unknown,
+    send: (text) => void c.socket.send({ cmd: 'Say', text }),
+  });
+}
+
 // --- Internals ----------------------------------------------------------------
 
 // Drop our reference first so the old client's handlers see it is no longer current.
@@ -650,6 +710,7 @@ function teardown() {
   setTrackerFindsListener(undefined);
   onEntranceKeys(undefined);
   endHistorySession(clock.now());
+  releaseConnectionLost();
   old?.socket.disconnect();
 }
 

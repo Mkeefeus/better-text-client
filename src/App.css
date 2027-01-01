@@ -655,6 +655,60 @@ button.primary {
   font-style: italic;
 }
 
+/* ---------- Release ---------- */
+
+.release {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  overflow-y: auto;
+  background-color: var(--surface);
+}
+
+.release p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.release-note,
+.release-summary {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.release-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.release-row select {
+  max-width: 100%;
+}
+
+.release-admin {
+  color: var(--ok);
+}
+
+.release .release-error {
+  color: var(--err);
+}
+
+.release textarea {
+  flex: 1 0 10rem;
+  resize: none;
+  padding: 0.4em 0.6em;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
 /* ---------- Right-click menu ---------- */
 
 .context-menu {

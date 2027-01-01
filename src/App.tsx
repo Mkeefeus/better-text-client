@@ -6,6 +6,7 @@ import CommandInput from './ui/CommandInput';
 import HintsView from './ui/HintsView';
 import HistoryView from './ui/HistoryView';
 import LogView from './ui/LogView';
+import ReleaseView from './ui/ReleaseView';
 import RoomLinkBar from './ui/RoomLinkBar';
 import StatsView from './ui/StatsView';
 import { clearMessages, messages } from './state/messages';
@@ -68,6 +69,15 @@ function App() {
         >
           Stats
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab() === 'release'}
+          classList={{ active: tab() === 'release' }}
+          onClick={() => setTab('release')}
+        >
+          Release
+        </button>
 
         {/* Always in the layout (hidden, not removed, on the Hints tab) so the tab bar never shifts. */}
         <button
@@ -99,6 +109,9 @@ function App() {
           </Match>
           <Match when={tab() === 'stats'}>
             <StatsView />
+          </Match>
+          <Match when={tab() === 'release'}>
+            <ReleaseView />
           </Match>
         </Switch>
       </main>
