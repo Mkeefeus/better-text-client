@@ -6,7 +6,7 @@ The official text client can lag, especially while its window is being resized. 
 
 ## Features
 
-- **Log:** chat, item sends, hints, joins and server messages, colored like the official client (progression, useful and trap items each have their own color, and your own name stands out). It follows new messages and shows a "N new" button when you scroll up.
+- **Log:** chat, item sends, hints, joins, death links and server messages, colored like the official client (progression, useful and trap items each have their own color, and your own name stands out). It follows new messages and shows a "N new" button when you scroll up. To be told about death links, the client joins with the `DeathLink` tag, which the room can see in the join message; it only listens and never sends a death.
 - **Commands:** type chat, or a server command such as `!hint Item Name`, `!help` or `!release`. Up and down arrows recall what you typed earlier.
 - **Hints tab:** every hint in the room, not just yours. Search by item, location, player or game (every word must match), filter by who it is for, whose world it is in, status and item type, and sort by any column.
 - **History tab:** the items that have been found and when, with the same kind of search and filters. It is kept between runs, per room and slot. Finds made while the client was closed are filled in when you reconnect, at an estimated time marked ≈. See the note under [Limitations](#limitations).

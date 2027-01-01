@@ -10,6 +10,7 @@ export type MessageCategory =
   | 'join'
   | 'part'
   | 'goal'
+  | 'death'
   | 'command'
   | 'tutorial'
   | 'system'

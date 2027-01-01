@@ -330,6 +330,10 @@ button.primary {
   color: var(--err);
 }
 
+.cat-death {
+  color: var(--c-orange);
+}
+
 .jump {
   position: absolute;
   right: 1rem;

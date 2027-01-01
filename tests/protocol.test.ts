@@ -78,6 +78,14 @@ const send = (ws: Socket, ...packets: any[]) => ws.send(JSON.stringify(packets))
 const broadcast = (...packets: any[]) => {
   for (const ws of sockets) send(ws, ...packets);
 };
+/** The tags each client sent in its Connect packet. */
+const tagsOf = new Map<Socket, string[]>();
+/** Another client's Bounce: like the real server, relayed only to clients that have one of its tags. */
+const bounce = (tags: string[], data: unknown) => {
+  for (const ws of sockets) {
+    if (tagsOf.get(ws)?.some((tag) => tags.includes(tag))) send(ws, { cmd: 'Bounced', tags, data });
+  }
+};
 const itemSend = (finder: number, receiver: number, item: number, location: number, flags = 0) => ({
   cmd: 'PrintJSON',
   type: 'ItemSend',
@@ -112,12 +120,14 @@ const server = Bun.serve({
     },
     close(ws) {
       sockets.delete(ws);
+      tagsOf.delete(ws);
     },
     message(ws, raw) {
       for (const p of JSON.parse(String(raw))) {
         if (p.cmd === 'GetDataPackage') {
           send(ws, { cmd: 'DataPackage', data: { games: gameData } });
         } else if (p.cmd === 'Connect') {
+          tagsOf.set(ws, p.tags);
           if (p.name === 'Drop') {
             ws.close();
             continue;
@@ -234,6 +244,38 @@ describe('login and the log', () => {
     expect(item).toContain('{loc|Chest A}');
     expect(lines.join('\n')).toContain('{c-red c-bold|Oops}'); // several color codes in one part
     expect(lines.find((l) => l.includes('untyped message'))).toMatch(/^\[system\]/);
+  });
+});
+
+describe('death links', () => {
+  const deaths = () => dump().filter((l) => l.startsWith('[death]'));
+
+  test('logs in with the DeathLink tag (the server relays deaths to no one else), still as a text client', () => {
+    expect([...tagsOf.values()].map((tags) => [...tags].sort())).toEqual([['DeathLink', 'TextOnly']]);
+  });
+
+  test('a death with a cause shows the cause', async () => {
+    bounce(['DeathLink'], { time: 100, source: 'Bob', cause: 'Bob fell into a pit.' });
+    expect(await until(() => deaths().length === 1)).toBe(true);
+    expect(deaths()).toEqual(['[death] DeathLink: Bob fell into a pit.']);
+  });
+
+  test('without a cause it names the player, and two deaths in the same second both show', async () => {
+    bounce(['DeathLink'], { time: 200, source: 'Carol' });
+    bounce(['DeathLink'], { time: 200, source: 'Alice', cause: '' });
+    expect(await until(() => deaths().length === 3)).toBe(true);
+    expect(deaths().slice(1)).toEqual([
+      '[death] DeathLink: Received from {p-other|Carol}',
+      '[death] DeathLink: Received from {p-self|Alice}',
+    ]);
+  });
+
+  test('other bounces are ignored, and malformed death data does no harm', async () => {
+    bounce(['TextOnly'], { time: 300, source: 'Bob', cause: 'not a death' });
+    bounce(['DeathLink'], { source: 5, cause: { a: 1 } });
+    expect(await until(() => deaths().length === 4)).toBe(true);
+    expect(deaths()[3]).toBe('[death] DeathLink: Received from {p-other|an unknown player}');
+    expect(dump().some((l) => l.includes('not a death'))).toBe(false);
   });
 });
 

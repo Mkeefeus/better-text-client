@@ -140,6 +140,29 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
     }),
   );
 
+  // Death links are not text messages but Bounced packets, relayed only to clients with the
+  // DeathLink tag (sent at login, below). This client only listens; it never sends one.
+  // The library's own deathReceived event is not used: it drops a death with the same time as the
+  // one before, and some clients send whole seconds, so two real deaths can share one.
+  c.socket.on(
+    'bounced',
+    safe((packet) => {
+      if (!isCurrent() || !packet.tags?.includes('DeathLink')) return;
+      // Free-form data from another player's client, so don't trust the types.
+      const { cause, source } = (packet.data ?? {}) as Record<string, unknown>;
+      if (typeof cause === 'string' && cause.trim()) {
+        pushMessage('death', [{ text: `DeathLink: ${cause}`, cls: '' }]); // names the player itself
+        return;
+      }
+      const name = typeof source === 'string' && source ? source : 'an unknown player';
+      const mine = name === slot || name === getPeople().get(selfSlot)?.name;
+      pushMessage('death', [
+        { text: 'DeathLink: Received from ', cls: '' },
+        { text: name, cls: mine ? 'p-self' : 'p-other' },
+      ]);
+    }),
+  );
+
   // --- Check progress (this slot only: the server sends other slots' lists only to their own clients) ---
   // RoomUpdate carries new checks and can repeat ones we already have, so keep a set of ids
   // instead of adding counts. Reset at connect start (above), never after login() resolves.
@@ -521,7 +544,9 @@ export async function connect({ url, slot, password }: ConnectOptions): Promise<
     }),
   );
 
-  const login = c.login(url.trim(), slot, '', { password });
+  // The tag goes in at login because adding it later makes the server announce a tag change to the
+  // whole room. The library adds TextOnly itself.
+  const login = c.login(url.trim(), slot, '', { password, tags: ['DeathLink'] });
   login.catch(() => {}); // if the race below is lost, don't leave an unhandled rejection
 
   try {
